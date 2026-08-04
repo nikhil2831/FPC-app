@@ -1,11 +1,18 @@
 'use client';
 
 import { useState } from 'react';
+import { usePathname } from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import { Menu, X } from 'lucide-react';
 
 export default function ResponsiveLayout({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const pathname = usePathname();
+
+  // If on login or register page, just return the content without layout
+  if (pathname?.startsWith('/login') || pathname?.startsWith('/register')) {
+    return <main>{children}</main>;
+  }
 
   return (
     <div className="flex min-h-screen">
@@ -40,7 +47,7 @@ export default function ResponsiveLayout({ children }) {
         )}
         
         {/* Page Content */}
-        <main className="flex-1 md:ml-[260px] p-5 sm:p-7 min-h-screen relative z-10 overflow-x-hidden">
+        <main className="flex-1 md:ml-[260px] p-5 sm:p-7 min-h-screen">
           {children}
         </main>
       </div>

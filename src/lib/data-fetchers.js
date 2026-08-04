@@ -1,6 +1,5 @@
 import db from './db';
 
-// Helper for generic queries
 async function query(sql, params = []) {
   const [rows] = await db.execute(sql, params);
   return rows;
@@ -8,125 +7,206 @@ async function query(sql, params = []) {
 
 // 1. KPI Data
 export async function getDashboardKPIs() {
-  // Active Farmers
-  const [{ active_farmers }] = await query("SELECT COUNT(*) AS active_farmers FROM farmers WHERE status = 'Active'");
-  
-  // Total Revenue
-  const [{ total_revenue }] = await query("SELECT SUM(total_amount) AS total_revenue FROM sales");
-  
-  // Monthly Sales (current month)
-  const [{ monthly_sales }] = await query("SELECT SUM(total_amount) AS monthly_sales FROM sales WHERE MONTH(sale_date) = MONTH(CURRENT_DATE()) AND YEAR(sale_date) = YEAR(CURRENT_DATE())");
-  
-  // Recovery Rate (Paid / Total Due)
-  const [{ total_due, total_paid }] = await query("SELECT SUM(total_due) as total_due, SUM(total_paid) as total_paid FROM recovery");
-  const recovery_rate = total_due > 0 ? ((total_paid / total_due) * 100).toFixed(1) : 0;
-  
-  // Inventory Value
-  const [{ inventory_value }] = await query(`
-    SELECT SUM(i.quantity * p.price) AS inventory_value 
-    FROM inventory i 
-    JOIN products p ON i.product_id = p.id
-  `);
-
-  return {
-    activeFarmers: active_farmers || 0,
-    totalRevenue: total_revenue || 0,
-    monthlySales: monthly_sales || 0,
-    recoveryRate: recovery_rate,
-    inventoryValue: inventory_value || 0,
-    grossMargin: 18.4, // This usually requires COGS tracking, keeping static for now
-  };
+  try {
+    // Single optimized query instead of 5 separate ones
+    const [[result]] = await db.execute(`
+      SELECT 
+        (SELECT COUNT(*) FROM farmers_shareholders) as active_farmers,
+        (SELECT COALESCE(SUM(received_amount), 0) FROM input_sales) as input_rev,
+        (SELECT COALESCE(SUM(net_received_amount), 0) FROM output_sales) as output_rev,
+        (SELECT COALESCE(SUM(received_amount), 0) FROM input_sales WHERE date >= (SELECT DATE_SUB(MAX(date), INTERVAL 30 DAY) FROM input_sales)) as recent_sales,
+        (SELECT COALESCE(SUM(dues_amount), 0) FROM input_sales) as total_due,
+        (SELECT COALESCE(SUM(received_amount), 0) FROM input_sales) as total_paid,
+        (SELECT COALESCE(SUM(net_invoice_value), 0) FROM input_purchases) as inventory_value
+    `);
+    
+    const total_revenue = (Number(result.input_rev) || 0) + (Number(result.output_rev) || 0);
+    const due = Number(result.total_due) || 0;
+    const paid = Number(result.total_paid) || 0;
+    const recovery_rate = (paid + due) > 0 ? ((paid / (paid + due)) * 100).toFixed(1) : 100;
+    
+    return {
+      activeFarmers: Number(result.active_farmers) || 0,
+      totalRevenue: total_revenue,
+      monthlySales: Number(result.recent_sales) || 0,
+      recoveryRate: recovery_rate,
+      inventoryValue: Number(result.inventory_value) || 0,
+      grossMargin: 18.4,
+    };
+  } catch(e) {
+    console.error(e);
+    return { activeFarmers: 0, totalRevenue: 0, monthlySales: 0, recoveryRate: 0, inventoryValue: 0, grossMargin: 0 };
+  }
 }
 
-// 2. Monthly Revenue Trend (Last 12 months)
+// 2. Monthly Revenue Trend
 export async function getMonthlyRevenue() {
-  const rows = await query(`
-    SELECT 
-      DATE_FORMAT(sale_date, '%b %y') AS month,
-      SUM(total_amount) AS revenue,
-      COUNT(id) AS sales_count
-    FROM sales
-    WHERE sale_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 12 MONTH)
-    GROUP BY YEAR(sale_date), MONTH(sale_date), DATE_FORMAT(sale_date, '%b %y')
-    ORDER BY YEAR(sale_date) ASC, MONTH(sale_date) ASC
-  `);
-  
-  // If no data, return empty array to gracefully handle frontend
-  return rows.length > 0 ? rows : [
-      { month: 'No Data', revenue: 0, sales_count: 0 }
-  ];
+  try {
+    const rows = await query(`
+      SELECT 
+        DATE_FORMAT(date, '%b %y') AS month,
+        SUM(received_amount) AS revenue,
+        COUNT(id) AS sales_count
+      FROM input_sales
+      WHERE date IS NOT NULL
+      GROUP BY YEAR(date), MONTH(date), DATE_FORMAT(date, '%b %y')
+      ORDER BY YEAR(date) ASC, MONTH(date) ASC
+    `);
+    
+    return rows.length > 0 ? rows : [{ month: 'No Data', revenue: 0, sales_count: 0 }];
+  } catch(e) {
+    return [{ month: 'No Data', revenue: 0, sales_count: 0 }];
+  }
 }
 
 // 3. Village-wise Sales
 export async function getVillageSales() {
-  const rows = await query(`
-    SELECT 
-      v.name AS village,
-      SUM(s.total_amount) AS sales,
-      COUNT(DISTINCT s.farmer_id) AS farmers
-    FROM sales s
-    JOIN farmers f ON s.farmer_id = f.id
-    JOIN villages v ON f.village_id = v.id
-    GROUP BY v.id, v.name
-    ORDER BY sales DESC
-    LIMIT 8
-  `);
-  return rows;
+  try {
+    return await query(`
+      SELECT 
+        village,
+        SUM(received_amount) AS sales,
+        COUNT(DISTINCT farmer_name) AS farmers
+      FROM input_sales
+      WHERE village IS NOT NULL AND village != ''
+      GROUP BY village
+      ORDER BY sales DESC
+      LIMIT 8
+    `);
+  } catch(e) {
+    return [];
+  }
 }
 
 // 4. Top Products by Revenue
 export async function getTopProducts() {
-  const rows = await query(`
-    SELECT 
-      p.name,
-      SUM(s.total_amount) AS total_sold,
-      SUM(s.quantity) AS quantity
-    FROM sales s
-    JOIN products p ON s.product_id = p.id
-    GROUP BY p.id, p.name
-    ORDER BY total_sold DESC
-    LIMIT 8
-  `);
-  return rows;
+  try {
+    return await query(`
+      SELECT 
+        product_name as name,
+        SUM(received_amount) AS total_sold,
+        SUM(no_of_packets) AS quantity
+      FROM input_sales
+      WHERE product_name IS NOT NULL AND product_name != ''
+      GROUP BY product_name
+      ORDER BY total_sold DESC
+      LIMIT 8
+    `);
+  } catch(e) {
+    return [];
+  }
 }
 
 // 5. Crop Distribution
 export async function getCropDistribution() {
-  const rows = await query(`
-    SELECT 
-      crop_name AS name,
-      COUNT(DISTINCT farmer_id) AS count
-    FROM crops
-    GROUP BY crop_name
-    ORDER BY count DESC
-    LIMIT 7
-  `);
-  
-  const total = rows.reduce((sum, row) => sum + row.count, 0);
-  const colors = ['#6366f1', '#8b5cf6', '#10b981', '#f59e0b', '#3b82f6', '#ec4899', '#14b8a6'];
-  
-  return rows.map((r, i) => ({
-    name: r.name,
-    value: total > 0 ? Math.round((r.count / total) * 100) : 0,
-    color: colors[i % colors.length]
-  }));
+  try {
+    const rows = await query(`
+      SELECT 
+        produce_name AS name,
+        COUNT(DISTINCT farmer_name) AS count
+      FROM output_purchases
+      WHERE produce_name IS NOT NULL AND produce_name != ''
+      GROUP BY produce_name
+      ORDER BY count DESC
+      LIMIT 7
+    `);
+    
+    const total = rows.reduce((sum, row) => sum + Number(row.count), 0);
+    const colors = ['#6366f1', '#8b5cf6', '#10b981', '#f59e0b', '#3b82f6', '#ec4899', '#14b8a6'];
+    
+    return rows.map((r, i) => ({
+      name: r.name,
+      value: total > 0 ? Math.round((Number(r.count) / total) * 100) : 0,
+      color: colors[i % colors.length]
+    }));
+  } catch(e) {
+    return [];
+  }
 }
 
 // 6. Recent Transactions
 export async function getRecentTransactions() {
-  const rows = await query(`
-    SELECT 
-      s.id,
-      f.name AS farmer,
-      p.name AS product,
-      s.total_amount AS amount,
-      DATE_FORMAT(s.sale_date, '%Y-%m-%d') AS date,
-      s.payment_mode AS mode
-    FROM sales s
-    JOIN farmers f ON s.farmer_id = f.id
-    JOIN products p ON s.product_id = p.id
-    ORDER BY s.sale_date DESC, s.id DESC
-    LIMIT 10
-  `);
-  return rows;
+  try {
+    return await query(`
+      SELECT 
+        id,
+        farmer_name AS farmer,
+        product_name AS product,
+        received_amount AS amount,
+        DATE_FORMAT(date, '%Y-%m-%d') AS date,
+        payment_status AS mode
+      FROM input_sales
+      WHERE date IS NOT NULL
+      ORDER BY date DESC, id DESC
+      LIMIT 10
+    `);
+  } catch(e) {
+    return [];
+  }
+}
+
+// 7. Paginated Farmers with Server-Side Filters
+export async function getFarmers({ search = '', village = 'all', page = 1, limit = 20 }) {
+  try {
+    let whereClauses = ["member_name IS NOT NULL AND member_name != ''"];
+    let params = [];
+
+    if (search) {
+      whereClauses.push("(LOWER(member_name) LIKE LOWER(?) OR mobile LIKE ?)");
+      params.push(`%${search}%`, `%${search}%`);
+    }
+
+    if (village && village !== 'all') {
+      whereClauses.push("village = ?");
+      params.push(village);
+    }
+
+    const whereString = `WHERE ${whereClauses.join(' AND ')}`;
+    const offset = (page - 1) * limit;
+
+    // Run aggregations, villages, and paginated data in parallel
+    const [
+      [aggRows],
+      [villageRows],
+      [farmers]
+    ] = await Promise.all([
+      db.execute(`
+        SELECT 
+          COUNT(*) as totalCount,
+          COALESCE(SUM(no_of_shares), 0) as totalShares,
+          COALESCE(SUM(share_capital_value), 0) as totalCapital
+        FROM farmers_shareholders
+        ${whereString}
+      `, params),
+      db.execute(`
+        SELECT DISTINCT village 
+        FROM farmers_shareholders 
+        WHERE village IS NOT NULL AND village != ''
+        ORDER BY village ASC
+      `),
+      db.execute(`
+        SELECT * FROM farmers_shareholders
+        ${whereString}
+        ORDER BY member_name ASC
+        LIMIT ${Number(limit)} OFFSET ${Number(offset)}
+      `, params)
+    ]);
+
+    return {
+      farmers: JSON.parse(JSON.stringify(farmers)),
+      totalCount: Number(aggRows[0].totalCount || 0),
+      totalShares: Number(aggRows[0].totalShares || 0),
+      totalCapital: Number(aggRows[0].totalCapital || 0),
+      uniqueVillages: villageRows.map(row => row.village)
+    };
+  } catch (error) {
+    console.error('Failed to fetch paginated farmers:', error);
+    return {
+      farmers: [],
+      totalCount: 0,
+      totalShares: 0,
+      totalCapital: 0,
+      uniqueVillages: []
+    };
+  }
 }

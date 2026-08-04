@@ -11,7 +11,9 @@ import {
   BarChart3,
   Settings,
   X,
+  LogOut,
 } from 'lucide-react';
+import { logoutAction } from '@/app/actions/auth';
 
 const navItems = [
   {
@@ -26,7 +28,7 @@ const navItems = [
       { label: 'Farmer 360°', href: '/farmers', icon: Users },
       { label: 'Sales Analytics', href: '/sales', icon: ShoppingCart },
       { label: 'Inventory', href: '/inventory', icon: Package },
-      { label: 'Recovery', href: '/recovery', icon: CreditCard, badge: 7 },
+      { label: 'Recovery', href: '/recovery', icon: CreditCard },
     ],
   },
   {
@@ -104,7 +106,7 @@ export default function Sidebar({ isOpen, onClose }) {
       </nav>
 
       {/* User Footer */}
-      <div className="px-5 py-4 border-t border-indigo-500/10">
+      <div className="px-5 py-4 border-t border-indigo-500/10 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-full bg-gradient-to-br from-indigo-500 via-purple-500 to-violet-400 flex items-center justify-center font-bold text-sm text-white shrink-0">
             NS
@@ -114,6 +116,18 @@ export default function Sidebar({ isOpen, onClose }) {
             <span className="text-[11px] text-slate-500">CEO</span>
           </div>
         </div>
+        <form action={logoutAction} onSubmit={() => {
+          // Clear any client side caches or state if needed before submitting
+          localStorage.clear();
+        }}>
+          <button 
+            type="submit"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/50 hover:text-red-400 transition-colors"
+            title="Log out"
+          >
+            <LogOut className="w-5 h-5" />
+          </button>
+        </form>
       </div>
     </aside>
   );
