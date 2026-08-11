@@ -15,12 +15,12 @@ export default function ResponsiveLayout({ children }) {
   }
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-screen bg-[#0a0e1e]">
       {/* Sidebar with responsiveness */}
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-h-screen">
+      <div className="flex-1 flex flex-col min-h-screen min-w-0 md:pl-[260px]">
         {/* Mobile Top Header */}
         <header className="md:hidden flex items-center justify-between px-5 py-4 bg-[rgba(10,14,30,0.95)] border-b border-indigo-500/10 sticky top-0 z-40 backdrop-blur-xl">
           <div className="flex items-center gap-2">
@@ -47,7 +47,7 @@ export default function ResponsiveLayout({ children }) {
         )}
         
         {/* Page Content */}
-        <main className="flex-1 md:ml-[260px] p-5 sm:p-7 min-h-screen">
+        <main className="flex-1 w-full max-w-full overflow-x-hidden p-5 sm:p-7 min-h-screen">
           {children}
         </main>
       </div>
