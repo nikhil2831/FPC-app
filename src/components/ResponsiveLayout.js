@@ -15,7 +15,7 @@ export default function ResponsiveLayout({ children }) {
   }
 
   return (
-    <div className="flex min-h-screen bg-[#0a0e1e]">
+    <div className="flex min-h-screen">
       {/* Sidebar with responsiveness */}
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       
